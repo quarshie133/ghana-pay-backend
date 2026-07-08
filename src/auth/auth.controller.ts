@@ -84,6 +84,6 @@ export class AuthController {
     
     // Redirect to frontend with tokens
     const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
-    return res.redirect(`${frontendUrl}/auth/callback?accessToken=${authTokens.accessToken}&refreshToken=${authTokens.refreshToken}`);
+    return res.redirect(`${frontendUrl}/callback?accessToken=${authTokens.accessToken}&refreshToken=${authTokens.refreshToken}`);
   }
 }
