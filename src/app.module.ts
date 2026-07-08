@@ -45,6 +45,7 @@ import { FraudModule } from './fraud/fraud.module';
         autoLoadEntities: true,
         synchronize: configService.get<boolean>('database.sync'),
         logging: configService.get<boolean>('database.logging'),
+        ssl: configService.get<any>('database.ssl'),
       }),
       inject: [ConfigService],
     }),

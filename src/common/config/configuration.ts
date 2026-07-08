@@ -10,6 +10,7 @@ export default () => ({
     name: process.env.DB_NAME || 'ghana_pay',
     sync: process.env.DB_SYNC === 'true',
     logging: process.env.DB_LOGGING === 'true',
+    ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : false,
   },
   jwt: {
     accessSecret: process.env.JWT_ACCESS_SECRET,
