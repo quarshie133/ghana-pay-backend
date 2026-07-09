@@ -29,7 +29,11 @@ async function bootstrap() {
   const frontendUrl = configService.get<string>('frontendUrl');
 
   app.enableCors({
-    origin: frontendUrl,
+    origin: [
+      frontendUrl,
+      'http://localhost:3000',
+      'http://127.0.0.1:3000',
+    ].filter(Boolean) as string[],
     credentials: true,
   });
   
