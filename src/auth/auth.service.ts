@@ -237,15 +237,28 @@ export class AuthService {
     const payload = { sub: user.id, role: user.role, tier: user.tier };
     const accessExpiry = this.configService.get<string>('jwt.accessExpiry');
     const refreshExpiry = this.configService.get<string>('jwt.refreshExpiry');
+    const accessSecret = this.configService.get<string>('jwt.accessSecret');
+    const refreshSecret = this.configService.get<string>('jwt.refreshSecret');
+
+    // ── DIAGNOSTIC: log signing parameters ─────────────────────────────
+    this.logger.log(`[generateTokens] userId=${user.id} expiry=${accessExpiry}`);
+    this.logger.log(`[generateTokens] accessSecret defined=${!!accessSecret} len=${accessSecret?.length ?? 0} prefix="${accessSecret?.substring(0, 10)}..."`);
+    // ───────────────────────────────────────────────────────────────────
 
     const accessToken = this.jwtService.sign(payload, {
-      secret: this.configService.get<string>('jwt.accessSecret'),
+      secret: accessSecret,
       expiresIn: accessExpiry as any,
     });
     const refreshToken = this.jwtService.sign(payload, {
-      secret: this.configService.get<string>('jwt.refreshSecret'),
+      secret: refreshSecret,
       expiresIn: refreshExpiry as any,
     });
+
+    // ── DIAGNOSTIC: decode the generated token to confirm claims ───────
+    const { jwtService } = this;
+    const decoded = jwtService.decode(accessToken) as any;
+    this.logger.log(`[generateTokens] token issued: sub=${decoded?.sub} iat=${decoded?.iat} exp=${decoded?.exp}`);
+    // ───────────────────────────────────────────────────────────────────
 
     // Persist session
     const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
@@ -261,6 +274,7 @@ export class AuthService {
     const { passwordHash, otpCode, otpExpiresAt, ...safeUser } = user;
     return { accessToken, refreshToken, expiresIn: accessExpiry!, user: safeUser };
   }
+
 
   private async handleFailedLogin(user: User): Promise<void> {
     const attempts = (user.loginAttempts || 0) + 1;

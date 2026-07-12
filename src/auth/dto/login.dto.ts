@@ -1,4 +1,4 @@
-import { IsNotEmpty, IsString, MinLength } from 'class-validator';
+import { IsNotEmpty, IsOptional, IsString, IsBoolean, MinLength } from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
 
 export class LoginDto {
@@ -14,5 +14,7 @@ export class LoginDto {
   password: string;
 
   @ApiProperty({ example: false, required: false })
+  @IsOptional()
+  @IsBoolean()
   rememberDevice?: boolean;
 }
