@@ -6,6 +6,7 @@ import { ConfigService } from '@nestjs/config';
 import { WinstonModule } from 'nest-winston';
 import * as winston from 'winston';
 import cookieParser from 'cookie-parser';
+import { WsAdapter } from '@nestjs/platform-ws';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
@@ -38,6 +39,7 @@ async function bootstrap() {
   });
   
   app.use(cookieParser());
+  app.useWebSocketAdapter(new WsAdapter(app));
 
   // Swagger Configuration
   const config = new DocumentBuilder()

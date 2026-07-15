@@ -8,7 +8,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import * as bcrypt from 'bcryptjs';
 import { ConfigService } from '@nestjs/config';
-import { User } from './entities/user.entity';
+import { User, UserStatus } from './entities/user.entity';
 import { Session } from './entities/session.entity';
 import { Wallet } from '../wallet/entities/wallet.entity';
 import { TierLimitsService } from '../common/services/tier-limits.service';
@@ -103,6 +103,19 @@ export class UsersService {
     if (dto.marketing !== undefined) user.marketingComms = dto.marketing;
     if (dto.directory !== undefined) user.publicDirectory = dto.directory;
     return this.userRepo.save(user);
+  }
+
+  async lookupByPhone(phone: string): Promise<Record<string, any>> {
+    const user = await this.userRepo.findOne({
+      where: { phone, status: UserStatus.ACTIVE },
+    });
+    if (!user) throw new NotFoundException('Recipient not found on GhanaPay');
+    return {
+      id: user.id,
+      name: user.name,
+      phone: user.phone,
+      tier: user.tier,
+    };
   }
 
   async getSessions(userId: string): Promise<Session[]> {

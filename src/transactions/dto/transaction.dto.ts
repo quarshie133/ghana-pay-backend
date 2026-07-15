@@ -17,6 +17,11 @@ export class CreateTransferDto {
   @IsOptional()
   @IsString()
   note?: string;
+
+  @ApiProperty({ required: false, example: '123456' })
+  @IsOptional()
+  @IsString()
+  otp?: string;
 }
 
 export class BulkTransferItemDto {

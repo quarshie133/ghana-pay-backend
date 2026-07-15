@@ -14,6 +14,7 @@ import { TierLimitsService } from '../common/services/tier-limits.service';
 import { CreateTransferDto, CreateBulkTransferDto, ScheduleBulkTransferDto } from './dto/transaction.dto';
 import { generateTransactionRef } from '../common/utils/generate-ref.util';
 import { paginate, PaginatedResult, PaginationQuery, getPaginationParams } from '../common/utils/pagination.util';
+import { FraudService, RequestMetadata } from '../fraud/fraud.service';
 
 @Injectable()
 export class TransactionsService {
@@ -24,6 +25,7 @@ export class TransactionsService {
     @InjectRepository(User) private userRepo: Repository<User>,
     private tierLimitsService: TierLimitsService,
     private dataSource: DataSource,
+    private fraudService: FraudService,
   ) {}
 
   async findAll(userId: string, query: PaginationQuery): Promise<PaginatedResult<Transaction>> {
@@ -58,7 +60,7 @@ export class TransactionsService {
     };
   }
 
-  async transfer(userId: string, dto: CreateTransferDto): Promise<Transaction> {
+  async transfer(userId: string, dto: CreateTransferDto, metadata?: RequestMetadata): Promise<Transaction> {
     const sender = await this.userRepo.findOne({ where: { id: userId } });
     if (!sender) throw new NotFoundException('Sender not found');
     const senderWallet = await this.walletRepo.findOne({ where: { userId } });
@@ -72,6 +74,16 @@ export class TransactionsService {
     if (Number(senderWallet.balance) < dto.amount) {
       throw new BadRequestException('Insufficient balance');
     }
+
+    // Evaluate Fraud
+    await this.fraudService.evaluateTransaction(
+      userId,
+      dto.amount,
+      TransactionType.SENT,
+      dto.recipientPhone,
+      recipient.id,
+      metadata,
+    );
 
     this.tierLimitsService.validateSend(
       sender.tier,
@@ -94,6 +106,12 @@ export class TransactionsService {
       recipientWallet.dailyReceived = Number(recipientWallet.dailyReceived) + dto.amount;
       await manager.save(Wallet, recipientWallet);
 
+      const txMetadata = metadata ? {
+        ipAddress: metadata.ipAddress,
+        device: metadata.device,
+        location: metadata.location,
+      } : undefined;
+
       // Create transaction for sender
       const tx = manager.create(Transaction, {
         ref: generateTransactionRef(),
@@ -107,6 +125,7 @@ export class TransactionsService {
         recipientPhone: recipient.phone,
         recipientUserId: recipient.id,
         note: dto.note,
+        metadata: txMetadata,
       });
       await manager.save(Transaction, tx);
 
@@ -121,6 +140,7 @@ export class TransactionsService {
         method: PaymentMethod.GHANAPAY,
         senderUserId: sender.id,
         note: dto.note,
+        metadata: txMetadata,
       });
       await manager.save(Transaction, rxTx);
 

@@ -44,4 +44,31 @@ export class AnalyticsController {
   createSavingsGoal(@CurrentUser('sub') userId: string, @Body() data: any) {
     return this.analyticsService.createSavingsGoal(userId, data);
   }
+
+  @Get('merchant/summary')
+  @ApiOperation({ summary: 'Get merchant analytics summary' })
+  getMerchantSummary(@CurrentUser('sub') userId: string) {
+    return this.analyticsService.getMerchantSummary(userId);
+  }
+
+  @Get('merchant/weekly')
+  @ApiOperation({ summary: 'Get merchant weekly sales trend' })
+  getMerchantWeekly(@CurrentUser('sub') userId: string) {
+    return this.analyticsService.getMerchantWeekly(userId);
+  }
+
+  @Get('merchant/payment-methods')
+  @ApiOperation({ summary: 'Get merchant sales by payment methods' })
+  getMerchantPaymentMethods(@CurrentUser('sub') userId: string) {
+    return this.analyticsService.getMerchantPaymentMethods(userId);
+  }
+
+  @Post('assistant/chat')
+  @ApiOperation({ summary: 'Send message to AI Financial Assistant' })
+  chatWithAi(
+    @CurrentUser('sub') userId: string,
+    @Body() body: { message: string },
+  ) {
+    return this.analyticsService.getAiResponse(userId, body.message);
+  }
 }

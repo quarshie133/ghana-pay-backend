@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query, Req } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { TransactionsService } from './transactions.service';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -31,8 +31,18 @@ export class TransactionsController {
 
   @Post('transfers')
   @ApiOperation({ summary: 'Send money to another GhanaPay user' })
-  transfer(@CurrentUser('sub') userId: string, @Body() dto: CreateTransferDto) {
-    return this.transactionsService.transfer(userId, dto);
+  transfer(@CurrentUser('sub') userId: string, @Body() dto: CreateTransferDto, @Req() request: any) {
+    const ipAddress = request.headers['x-forwarded-for'] || request.ip;
+    const device = request.headers['user-agent'];
+    const location = request.headers['x-device-location'] || request.headers['x-client-location'];
+    const otp = dto.otp || request.headers['x-transaction-otp'];
+
+    return this.transactionsService.transfer(userId, dto, {
+      ipAddress,
+      device,
+      location,
+      otp,
+    });
   }
 
   @Get('transfers/bulk/template')

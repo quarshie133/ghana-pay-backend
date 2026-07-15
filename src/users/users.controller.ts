@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Put, Query } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { UsersService } from './users.service';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -20,6 +20,12 @@ export class UsersController {
   @ApiOperation({ summary: 'Get my profile, wallet, and limits' })
   getMe(@CurrentUser('sub') userId: string) {
     return this.usersService.getProfile(userId);
+  }
+
+  @Get('lookup')
+  @ApiOperation({ summary: 'Lookup recipient details by phone' })
+  lookup(@Query('phone') phone: string) {
+    return this.usersService.lookupByPhone(phone);
   }
 
   @Put('profile')

@@ -26,6 +26,7 @@ import { StatementsModule } from './statements/statements.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { AdminModule } from './admin/admin.module';
 import { FraudModule } from './fraud/fraud.module';
+import { WebsocketModule } from './common/websocket/websocket.module';
 
 @Module({
   imports: [
@@ -72,6 +73,7 @@ import { FraudModule } from './fraud/fraud.module';
     NotificationsModule,
     AdminModule,
     FraudModule,
+    WebsocketModule,
   ],
   providers: [
     { provide: APP_FILTER, useClass: AllExceptionsFilter },

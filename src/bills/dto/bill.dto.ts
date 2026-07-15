@@ -1,5 +1,5 @@
-import { IsNotEmpty, IsNumber, Min, IsString, IsEnum } from 'class-validator';
-import { ApiProperty } from '@nestjs/swagger';
+import { IsNotEmpty, IsNumber, Min, IsString, IsEnum, IsOptional } from 'class-validator';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { BillCategory } from '../entities/bill-payment.entity';
 
 export class ValidateBillDto {
@@ -24,4 +24,9 @@ export class PayBillDto extends ValidateBillDto {
   @IsNumber()
   @Min(1)
   amount: number;
+
+  @ApiPropertyOptional({ example: '123456', description: 'OTP for verification' })
+  @IsOptional()
+  @IsString()
+  otp?: string;
 }

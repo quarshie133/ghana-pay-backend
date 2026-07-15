@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Post, Query, Req } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { BillsService } from './bills.service';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
@@ -25,8 +25,18 @@ export class BillsController {
 
   @Post('pay')
   @ApiOperation({ summary: 'Pay a bill or buy airtime' })
-  payBill(@CurrentUser('sub') userId: string, @Body() dto: PayBillDto) {
-    return this.billsService.payBill(userId, dto);
+  payBill(@CurrentUser('sub') userId: string, @Body() dto: PayBillDto, @Req() request: any) {
+    const ipAddress = request.headers['x-forwarded-for'] || request.ip;
+    const device = request.headers['user-agent'];
+    const location = request.headers['x-device-location'] || request.headers['x-client-location'];
+    const otp = dto.otp || request.headers['x-transaction-otp'];
+
+    return this.billsService.payBill(userId, dto, {
+      ipAddress,
+      device,
+      location,
+      otp,
+    });
   }
 
   @Get('history')
