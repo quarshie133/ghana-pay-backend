@@ -1,28 +1,19 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
-import { ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
 import { WinstonModule } from 'nest-winston';
-import * as winston from 'winston';
 import cookieParser from 'cookie-parser';
 import { WsAdapter } from '@nestjs/platform-ws';
+import { structuredWinstonLoggerConfig } from './common/logger/winston-structured.logger';
+import { initOpenTelemetry } from './otel/tracing';
 
 async function bootstrap() {
+  // Initialize OpenTelemetry Tracing
+  initOpenTelemetry();
+
   const app = await NestFactory.create(AppModule, {
-    logger: WinstonModule.createLogger({
-      transports: [
-        new winston.transports.Console({
-          format: winston.format.combine(
-            winston.format.timestamp(),
-            winston.format.colorize(),
-            winston.format.printf(({ timestamp, level, message, context }) => {
-              return `${timestamp} [${context || 'App'}] ${level}: ${message}`;
-            }),
-          ),
-        }),
-      ],
-    }),
+    logger: WinstonModule.createLogger(structuredWinstonLoggerConfig),
   });
 
   const configService = app.get(ConfigService);
@@ -37,23 +28,25 @@ async function bootstrap() {
     ].filter(Boolean) as string[],
     credentials: true,
   });
-  
+
   app.use(cookieParser());
   app.useWebSocketAdapter(new WsAdapter(app));
 
   // Swagger Configuration
   const config = new DocumentBuilder()
-    .setTitle('GhanaPay API')
-    .setDescription('The GhanaPay backend API documentation')
+    .setTitle('GhanaPay Enterprise API')
+    .setDescription('GhanaPay PCI-DSS compliant secure financial API documentation')
     .setVersion('1.0')
     .addBearerAuth()
     .build();
-  
+
   const document = SwaggerModule.createDocument(app, config);
   SwaggerModule.setup('api/docs', app, document);
 
   await app.listen(Number(port) || 3001);
-  console.log(`Application is running on: http://localhost:${port}`);
+  console.log(`GhanaPay API running on: http://localhost:${port}`);
   console.log(`Swagger docs available at: http://localhost:${port}/api/docs`);
+  console.log(`Prometheus metrics available at: http://localhost:${port}/metrics`);
+  console.log(`Health check available at: http://localhost:${port}/health`);
 }
 bootstrap();

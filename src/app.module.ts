@@ -1,16 +1,27 @@
-import { Module, ValidationPipe } from '@nestjs/common';
+import { Module, ValidationPipe, NestModule, MiddlewareConsumer } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { APP_FILTER, APP_INTERCEPTOR, APP_GUARD, APP_PIPE } from '@nestjs/core';
-import { ThrottlerModule, ThrottlerGuard } from '@nestjs/throttler';
+import { ThrottlerModule } from '@nestjs/throttler';
 
 // Config
 import configuration from './common/config/configuration';
 
-// Global filters/interceptors
+// Global filters/interceptors/guards
 import { AllExceptionsFilter } from './common/filters/http-exception.filter';
 import { ResponseInterceptor } from './common/interceptors/response.interceptor';
 import { JwtAuthGuard } from './common/guards/jwt-auth.guard';
+import { EnhancedThrottlerGuard } from './common/guards/enhanced-throttler.guard';
+import { PermissionsGuard } from './common/guards/permissions.guard';
+import { AuditLogInterceptor } from './common/interceptors/audit-log.interceptor';
+import { MetricsInterceptor } from './common/interceptors/metrics.interceptor';
+
+// Middlewares
+import { CorrelationIdMiddleware } from './common/middleware/correlation-id.middleware';
+import { DeviceFingerprintMiddleware } from './common/middleware/device-fingerprint.middleware';
+
+// Entities for global interceptors
+import { AuditLog } from './admin/entities/audit-log.entity';
 
 // Modules
 import { CommonModule } from './common/common.module';
@@ -27,6 +38,13 @@ import { NotificationsModule } from './notifications/notifications.module';
 import { AdminModule } from './admin/admin.module';
 import { FraudModule } from './fraud/fraud.module';
 import { WebsocketModule } from './common/websocket/websocket.module';
+
+// Infrastructure & Monitoring Modules
+import { RedisModule } from './redis/redis.module';
+import { QueueModule } from './queue/queue.module';
+import { EventsModule } from './events/events.module';
+import { HealthModule } from './health/health.module';
+import { MetricsModule } from './metrics/metrics.module';
 
 @Module({
   imports: [
@@ -50,17 +68,36 @@ import { WebsocketModule } from './common/websocket/websocket.module';
       }),
       inject: [ConfigService],
     }),
+    TypeOrmModule.forFeature([AuditLog]),
     ThrottlerModule.forRootAsync({
       imports: [ConfigModule],
       useFactory: (configService: ConfigService) => [
         {
-          ttl: (configService.get<number>('throttle.ttl') || 60) * 1000,
-          limit: configService.get<number>('throttle.limit') || 100,
+          name: 'short',
+          ttl: 1000, // 1 second
+          limit: 10,
+        },
+        {
+          name: 'medium',
+          ttl: 60000, // 1 minute
+          limit: (configService.get<number>('throttle.limit') || 100),
+        },
+        {
+          name: 'long',
+          ttl: 3600000, // 1 hour
+          limit: 1000,
         },
       ],
       inject: [ConfigService],
     }),
     CommonModule,
+    // Global Infrastructure & Observability
+    RedisModule,
+    QueueModule,
+    EventsModule,
+    HealthModule,
+    MetricsModule,
+    // Feature Modules
     AuthModule,
     UsersModule,
     WalletModule,
@@ -78,8 +115,11 @@ import { WebsocketModule } from './common/websocket/websocket.module';
   providers: [
     { provide: APP_FILTER, useClass: AllExceptionsFilter },
     { provide: APP_INTERCEPTOR, useClass: ResponseInterceptor },
-    { provide: APP_GUARD, useClass: ThrottlerGuard },
-    { provide: APP_GUARD, useClass: JwtAuthGuard }, // Applied globally. Use @Public() for unprotected routes
+    { provide: APP_INTERCEPTOR, useClass: MetricsInterceptor },
+    { provide: APP_INTERCEPTOR, useClass: AuditLogInterceptor },
+    { provide: APP_GUARD, useClass: EnhancedThrottlerGuard },
+    { provide: APP_GUARD, useClass: JwtAuthGuard },
+    { provide: APP_GUARD, useClass: PermissionsGuard },
     {
       provide: APP_PIPE,
       useValue: new ValidationPipe({
@@ -90,4 +130,10 @@ import { WebsocketModule } from './common/websocket/websocket.module';
     },
   ],
 })
-export class AppModule {}
+export class AppModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    consumer
+      .apply(CorrelationIdMiddleware, DeviceFingerprintMiddleware)
+      .forRoutes('*');
+  }
+}

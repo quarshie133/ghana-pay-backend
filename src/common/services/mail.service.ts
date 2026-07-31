@@ -44,6 +44,29 @@ export class MailService {
     `);
   }
 
+  async sendWelcome(to: string, name: string): Promise<void> {
+    await this.send(to, 'Welcome to GhanaPay! 🎉', `
+      <div style="font-family:Inter,sans-serif;max-width:520px;margin:0 auto;background:#f9fafb;padding:32px;border-radius:12px">
+        <div style="text-align:center;margin-bottom:24px">
+          <h1 style="color:#020259;font-size:28px;margin:0">Welcome to GhanaPay</h1>
+          <p style="color:#6b7280;font-size:14px;margin:8px 0 0">Africa's trusted mobile money platform</p>
+        </div>
+        <p style="color:#374151">Hi <strong>${name}</strong>,</p>
+        <p style="color:#374151">Your GhanaPay account is now active. You can:</p>
+        <ul style="color:#374151;line-height:2">
+          <li>💸 Send and receive money instantly</li>
+          <li>📱 Pay bills and buy airtime</li>
+          <li>📊 Track your spending with analytics</li>
+          <li>🔒 Enjoy bank-grade security</li>
+        </ul>
+        <div style="margin-top:24px;padding:16px;background:#020259;border-radius:8px;text-align:center">
+          <p style="color:white;margin:0;font-size:13px">© 2026 GhanaPay. PCI-DSS Compliant. All rights reserved.</p>
+        </div>
+      </div>
+    `);
+  }
+
+
   async sendStatementEmail(to: string, name: string, month: string, attachment: Buffer): Promise<void> {
     const from = this.configService.get<string>('smtp.from');
     try {

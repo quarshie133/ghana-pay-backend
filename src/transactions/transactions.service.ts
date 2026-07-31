@@ -15,6 +15,10 @@ import { CreateTransferDto, CreateBulkTransferDto, ScheduleBulkTransferDto } fro
 import { generateTransactionRef } from '../common/utils/generate-ref.util';
 import { paginate, PaginatedResult, PaginationQuery, getPaginationParams } from '../common/utils/pagination.util';
 import { FraudService, RequestMetadata } from '../fraud/fraud.service';
+import { CacheService } from '../redis/cache.service';
+import { QueueService } from '../queue/queue.service';
+import { EventsService } from '../events/events.service';
+import { CACHE_KEYS, CACHE_TTL } from '../redis/redis.constants';
 
 @Injectable()
 export class TransactionsService {
@@ -26,6 +30,9 @@ export class TransactionsService {
     private tierLimitsService: TierLimitsService,
     private dataSource: DataSource,
     private fraudService: FraudService,
+    private cacheService: CacheService,
+    private queueService: QueueService,
+    private eventsService: EventsService,
   ) {}
 
   async findAll(userId: string, query: PaginationQuery): Promise<PaginatedResult<Transaction>> {
@@ -93,7 +100,7 @@ export class TransactionsService {
     );
     this.tierLimitsService.validateBalance(recipient.tier, Number(recipientWallet.balance) + dto.amount);
 
-    return this.dataSource.transaction(async (manager) => {
+    const tx = await this.dataSource.transaction(async (manager) => {
       // Deduct sender
       senderWallet.balance = Number(senderWallet.balance) - dto.amount;
       senderWallet.dailySent = Number(senderWallet.dailySent) + dto.amount;
@@ -113,7 +120,7 @@ export class TransactionsService {
       } : undefined;
 
       // Create transaction for sender
-      const tx = manager.create(Transaction, {
+      const newTx = manager.create(Transaction, {
         ref: generateTransactionRef(),
         userId: sender.id,
         type: TransactionType.SENT,
@@ -127,7 +134,7 @@ export class TransactionsService {
         note: dto.note,
         metadata: txMetadata,
       });
-      await manager.save(Transaction, tx);
+      await manager.save(Transaction, newTx);
 
       // Create transaction for recipient
       const rxTx = manager.create(Transaction, {
@@ -144,8 +151,29 @@ export class TransactionsService {
       });
       await manager.save(Transaction, rxTx);
 
-      return tx;
+      return newTx;
     });
+
+    // Invalidate wallet cache for both parties (non-blocking)
+    void this.cacheService.del(
+      CACHE_KEYS.wallet(userId),
+      CACHE_KEYS.wallet(recipient.id),
+    );
+
+    // Emit transaction.completed event — consumers handle notifications + analytics cache
+    this.eventsService.emitTransactionCompleted({
+      transactionId: tx.id,
+      senderId: sender.id,
+      recipientId: recipient.id,
+      amount: dto.amount,
+      type: TransactionType.SENT,
+      ref: tx.ref,
+      recipientName: recipient.name,
+      recipientPhone: recipient.phone,
+      timestamp: new Date().toISOString(),
+    });
+
+    return tx;
   }
 
   async getBulkTemplate(): Promise<string> {
@@ -164,7 +192,7 @@ export class TransactionsService {
       userId,
       totalAmount,
       recipientCount: dto.transfers.length,
-      status: BulkBatchStatus.PENDING,
+      status: BulkBatchStatus.PROCESSING,
       items: dto.transfers.map((t, index) => ({
         recipientName: t.recipientName,
         recipientPhone: t.recipientPhone,
@@ -174,7 +202,22 @@ export class TransactionsService {
       })),
     });
 
-    return this.bulkBatchRepo.save(batch);
+    const savedBatch = await this.bulkBatchRepo.save(batch);
+
+    // Enqueue each item to the transaction queue for async per-item processing
+    for (const item of dto.transfers) {
+      await this.queueService.enqueueTransaction({
+        type: 'bulk-item',
+        userId,
+        amount: item.amount,
+        recipientPhone: item.recipientPhone,
+        note: 'Bulk Transfer',
+        batchId: savedBatch.id,
+        rowIndex: dto.transfers.indexOf(item) + 1,
+      });
+    }
+
+    return savedBatch;
   }
 
   async scheduleBulkTransfer(userId: string, dto: ScheduleBulkTransferDto): Promise<BulkBatch> {
@@ -205,3 +248,5 @@ export class TransactionsService {
     return batch;
   }
 }
+
+

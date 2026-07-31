@@ -50,4 +50,14 @@ export default () => ({
     rapidTxCount: parseInt(process.env.FRAUD_RAPID_TX_COUNT || '5', 10),
     rapidTxWindowMinutes: parseInt(process.env.FRAUD_RAPID_TX_WINDOW_MINUTES || '5', 10),
   },
+  redis: {
+    host: process.env.REDIS_HOST || 'localhost',
+    port: parseInt(process.env.REDIS_PORT || '6379', 10),
+    password: process.env.REDIS_PASSWORD || undefined,
+    ttl: parseInt(process.env.REDIS_TTL || '300', 10),
+    tls: process.env.REDIS_TLS === 'true',
+  },
+  rabbitmq: {
+    url: process.env.RABBITMQ_URL || '',
+  },
 });

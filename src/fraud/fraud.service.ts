@@ -9,6 +9,10 @@ import { User, UserStatus } from '../users/entities/user.entity';
 import { AuditLog } from '../admin/entities/audit-log.entity';
 import { MailService } from '../common/services/mail.service';
 import { generateOtp } from '../common/utils/generate-ref.util';
+import { CacheService } from '../redis/cache.service';
+import { EventsService } from '../events/events.service';
+import { QueueService } from '../queue/queue.service';
+import { CACHE_KEYS, CACHE_TTL } from '../redis/redis.constants';
 
 export interface RequestMetadata {
   ipAddress?: string;
@@ -28,6 +32,9 @@ export class FraudService {
     @InjectRepository(AuditLog) private auditRepo: Repository<AuditLog>,
     private configService: ConfigService,
     private mailService: MailService,
+    private cacheService: CacheService,
+    private eventsService: EventsService,
+    private queueService: QueueService,
   ) {}
 
   async evaluateTransaction(
@@ -107,11 +114,17 @@ export class FraudService {
     }
 
     // 3. Device & IP Analysis (only if user has history)
-    const last10Txs = await this.transactionRepo.find({
-      where: { userId, status: TransactionStatus.COMPLETED },
-      order: { createdAt: 'DESC' },
-      take: 10,
-    });
+    // Use Redis cache to avoid repeated queries for recent transactions
+    const cacheKey = CACHE_KEYS.fraudRecentTxs(userId);
+    let last10Txs = await this.cacheService.get<Transaction[]>(cacheKey);
+    if (!last10Txs) {
+      last10Txs = await this.transactionRepo.find({
+        where: { userId, status: TransactionStatus.COMPLETED },
+        order: { createdAt: 'DESC' },
+        take: 10,
+      });
+      await this.cacheService.set(cacheKey, last10Txs, CACHE_TTL.FRAUD_RECENT_TXS);
+    }
 
     if (last10Txs.length > 0) {
       if (metadata.device) {
@@ -204,7 +217,7 @@ export class FraudService {
 
     if (finalScore >= 75) {
       // 1. HIGH RISK: Block transaction
-      await this.createAlert(
+      const alert = await this.createAlert(
         userId,
         '',
         FraudAlertType.SUSPICIOUS_PATTERN,
@@ -221,6 +234,26 @@ export class FraudService {
           ipAddress: metadata.ipAddress,
         }),
       );
+
+      // Emit fraud alert event asynchronously (non-blocking)
+      this.eventsService.emitFraudAlert({
+        userId,
+        alertType: FraudAlertType.SUSPICIOUS_PATTERN,
+        riskLevel: FraudRiskLevel.HIGH,
+        amount,
+        description: `High risk transaction blocked. Score: ${finalScore}`,
+        timestamp: new Date().toISOString(),
+      });
+
+      // Queue warning email asynchronously
+      if (user.email) {
+        await this.queueService.enqueueMail({
+          type: 'warning',
+          to: user.email,
+          name: user.name,
+          data: `A high-risk transaction of GHS ${amount} was blocked on your account. If this was not you, please contact support immediately.`,
+        });
+      }
 
       // Auto-suspension check
       await this.evaluateUserRisk(userId);
@@ -293,6 +326,16 @@ export class FraudService {
           ipAddress: metadata.ipAddress,
         }),
       );
+
+      // Emit fraud alert event asynchronously
+      this.eventsService.emitFraudAlert({
+        userId,
+        alertType: FraudAlertType.VELOCITY_BREACH,
+        riskLevel: FraudRiskLevel.MEDIUM,
+        amount,
+        description: 'Step-up authentication required for this high-risk transaction.',
+        timestamp: new Date().toISOString(),
+      });
 
       throw new ForbiddenException({
         statusCode: 403,

@@ -4,6 +4,8 @@ import { Repository, Between, In, MoreThanOrEqual } from 'typeorm';
 import { Transaction, TransactionType, TransactionStatus } from '../transactions/entities/transaction.entity';
 import { SavingsGoal } from './entities/savings-goal.entity';
 import { Wallet } from '../wallet/entities/wallet.entity';
+import { CacheService } from '../redis/cache.service';
+import { CACHE_KEYS, CACHE_TTL } from '../redis/redis.constants';
 
 @Injectable()
 export class AnalyticsService {
@@ -11,203 +13,222 @@ export class AnalyticsService {
     @InjectRepository(Transaction) private transactionRepo: Repository<Transaction>,
     @InjectRepository(SavingsGoal) private savingsGoalRepo: Repository<SavingsGoal>,
     @InjectRepository(Wallet) private walletRepo: Repository<Wallet>,
+    private cacheService: CacheService,
   ) {}
 
   async getSummary(userId: string) {
-    const wallet = await this.walletRepo.findOne({ where: { userId } });
-    const now = new Date();
-    const firstDayOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-    const startOfToday = new Date();
-    startOfToday.setHours(0, 0, 0, 0);
+    return this.cacheService.getOrSet(
+      CACHE_KEYS.analyticsSummary(userId),
+      async () => {
+        const wallet = await this.walletRepo.findOne({ where: { userId } });
+        const now = new Date();
+        const firstDayOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+        const startOfToday = new Date();
+        startOfToday.setHours(0, 0, 0, 0);
 
-    const monthlySpent = await this.transactionRepo
-      .createQueryBuilder('tx')
-      .select('SUM(tx.amount)', 'total')
-      .where('tx.userId = :userId', { userId })
-      .andWhere('tx.status = :status', { status: TransactionStatus.COMPLETED })
-      .andWhere('tx.type IN (:...types)', { types: [TransactionType.SENT, TransactionType.BILL, TransactionType.AIRTIME, TransactionType.WITHDRAWAL] })
-      .andWhere('tx.createdAt >= :date', { date: firstDayOfMonth })
-      .getRawOne();
+        const monthlySpent = await this.transactionRepo
+          .createQueryBuilder('tx')
+          .select('SUM(tx.amount)', 'total')
+          .where('tx.userId = :userId', { userId })
+          .andWhere('tx.status = :status', { status: TransactionStatus.COMPLETED })
+          .andWhere('tx.type IN (:...types)', { types: [TransactionType.SENT, TransactionType.BILL, TransactionType.AIRTIME, TransactionType.WITHDRAWAL] })
+          .andWhere('tx.createdAt >= :date', { date: firstDayOfMonth })
+          .getRawOne();
 
-    const monthlyReceived = await this.transactionRepo
-      .createQueryBuilder('tx')
-      .select('SUM(tx.amount)', 'total')
-      .where('tx.userId = :userId', { userId })
-      .andWhere('tx.status = :status', { status: TransactionStatus.COMPLETED })
-      .andWhere('tx.type IN (:...types)', { types: [TransactionType.RECEIVED, TransactionType.TOPUP] })
-      .andWhere('tx.createdAt >= :date', { date: firstDayOfMonth })
-      .getRawOne();
+        const monthlyReceived = await this.transactionRepo
+          .createQueryBuilder('tx')
+          .select('SUM(tx.amount)', 'total')
+          .where('tx.userId = :userId', { userId })
+          .andWhere('tx.status = :status', { status: TransactionStatus.COMPLETED })
+          .andWhere('tx.type IN (:...types)', { types: [TransactionType.RECEIVED, TransactionType.TOPUP] })
+          .andWhere('tx.createdAt >= :date', { date: firstDayOfMonth })
+          .getRawOne();
 
-    const sentToday = await this.transactionRepo
-      .createQueryBuilder('tx')
-      .select('SUM(tx.amount)', 'total')
-      .where('tx.userId = :userId', { userId })
-      .andWhere('tx.status = :status', { status: TransactionStatus.COMPLETED })
-      .andWhere('tx.type IN (:...types)', { types: [TransactionType.SENT, TransactionType.BILL, TransactionType.AIRTIME, TransactionType.WITHDRAWAL] })
-      .andWhere('tx.createdAt >= :date', { date: startOfToday })
-      .getRawOne();
+        const sentToday = await this.transactionRepo
+          .createQueryBuilder('tx')
+          .select('SUM(tx.amount)', 'total')
+          .where('tx.userId = :userId', { userId })
+          .andWhere('tx.status = :status', { status: TransactionStatus.COMPLETED })
+          .andWhere('tx.type IN (:...types)', { types: [TransactionType.SENT, TransactionType.BILL, TransactionType.AIRTIME, TransactionType.WITHDRAWAL] })
+          .andWhere('tx.createdAt >= :date', { date: startOfToday })
+          .getRawOne();
 
-    const receivedToday = await this.transactionRepo
-      .createQueryBuilder('tx')
-      .select('SUM(tx.amount)', 'total')
-      .where('tx.userId = :userId', { userId })
-      .andWhere('tx.status = :status', { status: TransactionStatus.COMPLETED })
-      .andWhere('tx.type IN (:...types)', { types: [TransactionType.RECEIVED, TransactionType.TOPUP] })
-      .andWhere('tx.createdAt >= :date', { date: startOfToday })
-      .getRawOne();
+        const receivedToday = await this.transactionRepo
+          .createQueryBuilder('tx')
+          .select('SUM(tx.amount)', 'total')
+          .where('tx.userId = :userId', { userId })
+          .andWhere('tx.status = :status', { status: TransactionStatus.COMPLETED })
+          .andWhere('tx.type IN (:...types)', { types: [TransactionType.RECEIVED, TransactionType.TOPUP] })
+          .andWhere('tx.createdAt >= :date', { date: startOfToday })
+          .getRawOne();
 
-    const largestExpense = await this.transactionRepo
-      .createQueryBuilder('tx')
-      .select('MAX(tx.amount)', 'maxAmount')
-      .where('tx.userId = :userId', { userId })
-      .andWhere('tx.status = :status', { status: TransactionStatus.COMPLETED })
-      .andWhere('tx.type IN (:...types)', { types: [TransactionType.SENT, TransactionType.BILL, TransactionType.AIRTIME, TransactionType.WITHDRAWAL] })
-      .andWhere('tx.createdAt >= :date', { date: firstDayOfMonth })
-      .getRawOne();
+        const largestExpense = await this.transactionRepo
+          .createQueryBuilder('tx')
+          .select('MAX(tx.amount)', 'maxAmount')
+          .where('tx.userId = :userId', { userId })
+          .andWhere('tx.status = :status', { status: TransactionStatus.COMPLETED })
+          .andWhere('tx.type IN (:...types)', { types: [TransactionType.SENT, TransactionType.BILL, TransactionType.AIRTIME, TransactionType.WITHDRAWAL] })
+          .andWhere('tx.createdAt >= :date', { date: firstDayOfMonth })
+          .getRawOne();
 
-    const goalsSum = await this.savingsGoalRepo
-      .createQueryBuilder('sg')
-      .select('SUM(sg.savedAmount)', 'total')
-      .where('sg.userId = :userId', { userId })
-      .andWhere('sg.isActive = true')
-      .getRawOne();
+        const goalsSum = await this.savingsGoalRepo
+          .createQueryBuilder('sg')
+          .select('SUM(sg.savedAmount)', 'total')
+          .where('sg.userId = :userId', { userId })
+          .andWhere('sg.isActive = true')
+          .getRawOne();
 
-    const activeGoalsCount = await this.savingsGoalRepo.count({ where: { userId, isActive: true } });
+        const activeGoalsCount = await this.savingsGoalRepo.count({ where: { userId, isActive: true } });
 
-    return {
-      balance: wallet ? Number(wallet.balance) : 0,
-      monthlySpent: Number(monthlySpent.total || 0),
-      monthlyReceived: Number(monthlyReceived.total || 0),
-      sentToday: Number(sentToday.total || 0),
-      receivedToday: Number(receivedToday.total || 0),
-      savedThisMonth: Number(goalsSum.total || 0),
-      largestExpense: Number(largestExpense.maxAmount || 0),
-      activeGoals: activeGoalsCount,
-    };
+        return {
+          balance: wallet ? Number(wallet.balance) : 0,
+          monthlySpent: Number(monthlySpent.total || 0),
+          monthlyReceived: Number(monthlyReceived.total || 0),
+          sentToday: Number(sentToday.total || 0),
+          receivedToday: Number(receivedToday.total || 0),
+          savedThisMonth: Number(goalsSum.total || 0),
+          largestExpense: Number(largestExpense.maxAmount || 0),
+          activeGoals: activeGoalsCount,
+        };
+      },
+      CACHE_TTL.ANALYTICS_SUMMARY,
+    );
   }
 
   async getWeeklyData(userId: string) {
-    const now = new Date();
-    const currentYear = now.getFullYear();
-    const currentMonth = now.getMonth();
+    return this.cacheService.getOrSet(
+      CACHE_KEYS.analyticsTrends(userId, 'weekly'),
+      async () => {
+        const now = new Date();
+        const currentYear = now.getFullYear();
+        const currentMonth = now.getMonth();
 
-    const startOfCurrentMonth = new Date(currentYear, currentMonth, 1);
-    const endOfCurrentMonth = new Date(currentYear, currentMonth + 1, 0, 23, 59, 59, 999);
+        const startOfCurrentMonth = new Date(currentYear, currentMonth, 1);
+        const endOfCurrentMonth = new Date(currentYear, currentMonth + 1, 0, 23, 59, 59, 999);
 
-    const startOfPrevMonth = new Date(currentYear, currentMonth - 1, 1);
-    const endOfPrevMonth = new Date(currentYear, currentMonth, 0, 23, 59, 59, 999);
+        const startOfPrevMonth = new Date(currentYear, currentMonth - 1, 1);
+        const endOfPrevMonth = new Date(currentYear, currentMonth, 0, 23, 59, 59, 999);
 
-    const currentMonthTxs = await this.transactionRepo.find({
-      where: {
-        userId,
-        status: TransactionStatus.COMPLETED,
-        createdAt: Between(startOfCurrentMonth, endOfCurrentMonth),
-        type: In([TransactionType.SENT, TransactionType.BILL, TransactionType.AIRTIME, TransactionType.WITHDRAWAL]),
-      }
-    });
+        const currentMonthTxs = await this.transactionRepo.find({
+          where: {
+            userId,
+            status: TransactionStatus.COMPLETED,
+            createdAt: Between(startOfCurrentMonth, endOfCurrentMonth),
+            type: In([TransactionType.SENT, TransactionType.BILL, TransactionType.AIRTIME, TransactionType.WITHDRAWAL]),
+          }
+        });
 
-    const prevMonthTxs = await this.transactionRepo.find({
-      where: {
-        userId,
-        status: TransactionStatus.COMPLETED,
-        createdAt: Between(startOfPrevMonth, endOfPrevMonth),
-        type: In([TransactionType.SENT, TransactionType.BILL, TransactionType.AIRTIME, TransactionType.WITHDRAWAL]),
-      }
-    });
+        const prevMonthTxs = await this.transactionRepo.find({
+          where: {
+            userId,
+            status: TransactionStatus.COMPLETED,
+            createdAt: Between(startOfPrevMonth, endOfPrevMonth),
+            type: In([TransactionType.SENT, TransactionType.BILL, TransactionType.AIRTIME, TransactionType.WITHDRAWAL]),
+          }
+        });
 
-    const getWeekIndex = (date: Date) => {
-      const day = date.getDate();
-      if (day <= 7) return 0;
-      if (day <= 14) return 1;
-      if (day <= 21) return 2;
-      return 3;
-    };
+        const getWeekIndex = (date: Date) => {
+          const day = date.getDate();
+          if (day <= 7) return 0;
+          if (day <= 14) return 1;
+          if (day <= 21) return 2;
+          return 3;
+        };
 
-    const monthName = now.toLocaleString('default', { month: 'short' });
+        const monthName = now.toLocaleString('default', { month: 'short' });
 
-    const weeks = [
-      { name: `${monthName} 1-7`, amount: 0, prev: 0 },
-      { name: `${monthName} 8-14`, amount: 0, prev: 0 },
-      { name: `${monthName} 15-21`, amount: 0, prev: 0 },
-      { name: `${monthName} 22-${endOfCurrentMonth.getDate()}`, amount: 0, prev: 0 },
-    ];
+        const weeks = [
+          { name: `${monthName} 1-7`, amount: 0, prev: 0 },
+          { name: `${monthName} 8-14`, amount: 0, prev: 0 },
+          { name: `${monthName} 15-21`, amount: 0, prev: 0 },
+          { name: `${monthName} 22-${endOfCurrentMonth.getDate()}`, amount: 0, prev: 0 },
+        ];
 
-    for (const tx of currentMonthTxs) {
-      const idx = getWeekIndex(tx.createdAt);
-      weeks[idx].amount += Number(tx.amount);
-    }
+        for (const tx of currentMonthTxs) {
+          const idx = getWeekIndex(tx.createdAt);
+          weeks[idx].amount += Number(tx.amount);
+        }
 
-    for (const tx of prevMonthTxs) {
-      const idx = getWeekIndex(tx.createdAt);
-      weeks[idx].prev += Number(tx.amount);
-    }
+        for (const tx of prevMonthTxs) {
+          const idx = getWeekIndex(tx.createdAt);
+          weeks[idx].prev += Number(tx.amount);
+        }
 
-    return weeks.map(w => ({
-      week: w.name,
-      amount: Math.round(w.amount),
-      prev: Math.round(w.prev),
-    }));
+        return weeks.map(w => ({
+          week: w.name,
+          amount: Math.round(w.amount),
+          prev: Math.round(w.prev),
+        }));
+      },
+      CACHE_TTL.ANALYTICS_TRENDS,
+    );
   }
 
   async getCategories(userId: string) {
-    const now = new Date();
-    const startOfCurrentMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    return this.cacheService.getOrSet(
+      CACHE_KEYS.analyticsCategory(userId, 'current-month'),
+      async () => {
+        const now = new Date();
+        const startOfCurrentMonth = new Date(now.getFullYear(), now.getMonth(), 1);
 
-    const txs = await this.transactionRepo.find({
-      where: {
-        userId,
-        status: TransactionStatus.COMPLETED,
-        createdAt: MoreThanOrEqual(startOfCurrentMonth),
-        type: In([TransactionType.SENT, TransactionType.BILL, TransactionType.AIRTIME, TransactionType.WITHDRAWAL]),
-      }
-    });
+        const txs = await this.transactionRepo.find({
+          where: {
+            userId,
+            status: TransactionStatus.COMPLETED,
+            createdAt: MoreThanOrEqual(startOfCurrentMonth),
+            type: In([TransactionType.SENT, TransactionType.BILL, TransactionType.AIRTIME, TransactionType.WITHDRAWAL]),
+          }
+        });
 
-    const categorySums = {
-      'Food & Dining': 0,
-      'Utilities': 0,
-      'Transport': 0,
-      'Shopping': 0,
-      'Other': 0,
-    };
+        const categorySums = {
+          'Food & Dining': 0,
+          'Utilities': 0,
+          'Transport': 0,
+          'Shopping': 0,
+          'Other': 0,
+        };
 
-    let total = 0;
-    for (const tx of txs) {
-      const amount = Number(tx.amount);
-      total += amount;
+        let total = 0;
+        for (const tx of txs) {
+          const amount = Number(tx.amount);
+          total += amount;
 
-      if (tx.type === TransactionType.BILL) {
-        categorySums['Utilities'] += amount;
-      } else if (tx.type === TransactionType.AIRTIME) {
-        categorySums['Transport'] += amount;
-      } else if (tx.recipientName && tx.recipientName.toLowerCase().includes('grocery')) {
-        categorySums['Food & Dining'] += amount;
-      } else if (tx.recipientName && tx.recipientName.toLowerCase().includes('mall')) {
-        categorySums['Shopping'] += amount;
-      } else if (tx.note && tx.note.toLowerCase().includes('rent')) {
-        categorySums['Utilities'] += amount;
-      } else {
-        categorySums['Other'] += amount;
-      }
-    }
+          if (tx.type === TransactionType.BILL) {
+            categorySums['Utilities'] += amount;
+          } else if (tx.type === TransactionType.AIRTIME) {
+            categorySums['Transport'] += amount;
+          } else if (tx.recipientName && tx.recipientName.toLowerCase().includes('grocery')) {
+            categorySums['Food & Dining'] += amount;
+          } else if (tx.recipientName && tx.recipientName.toLowerCase().includes('mall')) {
+            categorySums['Shopping'] += amount;
+          } else if (tx.note && tx.note.toLowerCase().includes('rent')) {
+            categorySums['Utilities'] += amount;
+          } else {
+            categorySums['Other'] += amount;
+          }
+        }
 
-    const colors = {
-      'Food & Dining': '#E67E22',
-      'Utilities': '#cea62c',
-      'Transport': '#1E7B9E',
-      'Shopping': '#8E44AD',
-      'Other': '#777682',
-    };
+        const colors = {
+          'Food & Dining': '#E67E22',
+          'Utilities': '#cea62c',
+          'Transport': '#1E7B9E',
+          'Shopping': '#8E44AD',
+          'Other': '#777682',
+        };
 
-    return Object.keys(categorySums).map(name => {
-      const val = categorySums[name];
-      const pct = total > 0 ? Math.round((val / total) * 100) : 0;
-      return {
-        name,
-        pct,
-        amount: Math.round(val),
-        color: colors[name],
-      };
-    });
+        return Object.keys(categorySums).map(name => {
+          const val = categorySums[name];
+          const pct = total > 0 ? Math.round((val / total) * 100) : 0;
+          return {
+            name,
+            pct,
+            amount: Math.round(val),
+            color: colors[name],
+          };
+        });
+      },
+      CACHE_TTL.ANALYTICS_TRENDS,
+    );
   }
 
   async getPaymentMethods(userId: string) {
@@ -522,5 +543,17 @@ I am your transaction-aware financial assistant. Here is your current account st
     }
 
     return { success: true, response: reply };
+  }
+
+  /**
+   * Invalidate all cached analytics data for a user.
+   * Called by the AnalyticsProcessor after a transaction is completed.
+   */
+  async invalidateCache(userId: string): Promise<void> {
+    await Promise.all([
+      this.cacheService.del(CACHE_KEYS.analyticsSummary(userId)),
+      this.cacheService.invalidatePattern(`ghanapay:analytics:trends:${userId}:*`),
+      this.cacheService.invalidatePattern(`ghanapay:analytics:category:${userId}:*`),
+    ]);
   }
 }

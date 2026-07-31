@@ -8,7 +8,7 @@ import { Repository } from 'typeorm';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { ScheduledPayment, ScheduleStatus, PaymentFrequency } from './entities/scheduled-payment.entity';
 import { CreateScheduleDto, UpdateScheduleDto } from './dto/scheduled.dto';
-import { TransactionsService } from '../transactions/transactions.service';
+import { QueueService } from '../queue/queue.service';
 
 @Injectable()
 export class ScheduledService {
@@ -16,7 +16,7 @@ export class ScheduledService {
 
   constructor(
     @InjectRepository(ScheduledPayment) private scheduledRepo: Repository<ScheduledPayment>,
-    private transactionsService: TransactionsService,
+    private queueService: QueueService,
   ) {}
 
   async findAll(userId: string): Promise<ScheduledPayment[]> {
@@ -56,54 +56,56 @@ export class ScheduledService {
     await this.scheduledRepo.save(scheduled);
   }
 
-  // Cron job runs every minute to process due scheduled payments
+  /**
+   * Cron job runs every minute to dispatch due scheduled payments.
+   * Each payment is now dispatched as an individual Bull job to the transaction queue,
+   * providing retry logic, exponential backoff, and distributed processing.
+   */
   @Cron(CronExpression.EVERY_MINUTE)
-  async processScheduledPayments() {
-    this.logger.debug('Running scheduled payments processor...');
-    const duePayments = await this.scheduledRepo.find({
-      where: {
-        status: ScheduleStatus.ACTIVE,
-      },
-    });
+  async processScheduledPayments(): Promise<void> {
+    this.logger.debug('Running scheduled payments dispatcher...');
 
     const now = new Date();
-    for (const payment of duePayments) {
-      if (payment.nextRunAt <= now) {
-        try {
-          // Execute the transfer
-          await this.transactionsService.transfer(payment.userId, {
-            amount: Number(payment.amount),
-            recipientPhone: payment.recipientPhone,
-            note: payment.note || 'Scheduled Transfer',
-          });
+    const duePayments = await this.scheduledRepo.find({
+      where: { status: ScheduleStatus.ACTIVE },
+    });
 
-          // Update payment record
-          payment.lastRunAt = now;
-          payment.runCount += 1;
+    const dueNow = duePayments.filter((p) => p.nextRunAt <= now);
 
-          // Calculate next run
-          const nextRun = new Date(now);
-          if (payment.frequency === PaymentFrequency.DAILY) {
-            nextRun.setDate(nextRun.getDate() + 1);
-          } else if (payment.frequency === PaymentFrequency.WEEKLY) {
-            nextRun.setDate(nextRun.getDate() + 7);
-          } else if (payment.frequency === PaymentFrequency.MONTHLY) {
-            nextRun.setMonth(nextRun.getMonth() + 1);
-          } else if (payment.frequency === PaymentFrequency.ANNUALLY) {
-            nextRun.setFullYear(nextRun.getFullYear() + 1);
-          }
+    if (dueNow.length === 0) return;
 
-          payment.nextRunAt = nextRun;
-          await this.scheduledRepo.save(payment);
-          this.logger.log(`Processed scheduled payment ${payment.id} successfully`);
-        } catch (err) {
-          this.logger.error(`Failed to process scheduled payment ${payment.id}: ${err.message}`);
-          // We don't change the nextRunAt if it fails, so it might retry next minute unless we implement a backoff/retry limit
-          // For now, pause it if it fails
-          payment.status = ScheduleStatus.PAUSED;
-          await this.scheduledRepo.save(payment);
-        }
-      }
+    this.logger.log(`Dispatching ${dueNow.length} due scheduled payment(s) to queue...`);
+
+    for (const payment of dueNow) {
+      await this.queueService.enqueueTransaction({
+        type: 'scheduled',
+        userId: payment.userId,
+        amount: Number(payment.amount),
+        recipientPhone: payment.recipientPhone,
+        note: payment.note || 'Scheduled Transfer',
+        scheduledPaymentId: payment.id,
+      });
+      this.logger.debug(`Scheduled payment ${payment.id} dispatched to transaction queue`);
+    }
+  }
+
+  /**
+   * Every 5 minutes, enqueue analytics cache warm-up for users with
+   * recently processed scheduled payments (passive cache priming).
+   */
+  @Cron('*/5 * * * *')
+  async warmAnalyticsCache(): Promise<void> {
+    this.logger.debug('Queuing analytics cache warm-up for active scheduled payment users...');
+
+    const recentlyRun = await this.scheduledRepo.find({
+      where: { status: ScheduleStatus.ACTIVE },
+      order: { lastRunAt: 'DESC' },
+      take: 20,
+    });
+
+    const userIds = [...new Set(recentlyRun.map((p) => p.userId))];
+    for (const userId of userIds) {
+      await this.queueService.enqueueAnalyticsWarm(userId);
     }
   }
 }

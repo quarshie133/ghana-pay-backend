@@ -11,7 +11,6 @@ import { Repository } from 'typeorm';
 import { JwtService } from '@nestjs/jwt';
 import { ConfigService } from '@nestjs/config';
 import * as bcrypt from 'bcryptjs';
-import { v4 as uuidv4 } from 'uuid';
 import { User, UserRole, UserStatus } from '../users/entities/user.entity';
 import { Session } from '../users/entities/session.entity';
 import { Wallet } from '../wallet/entities/wallet.entity';
@@ -22,6 +21,10 @@ import { ForgotPinDto } from './dto/forgot-pin.dto';
 import { ResetPinDto } from './dto/reset-pin.dto';
 import { MailService } from '../common/services/mail.service';
 import { generateAccountNumber, generateOtp } from '../common/utils/generate-ref.util';
+import { CacheService } from '../redis/cache.service';
+import { QueueService } from '../queue/queue.service';
+import { EventsService } from '../events/events.service';
+import { CACHE_KEYS, CACHE_TTL } from '../redis/redis.constants';
 
 export interface AuthTokens {
   accessToken: string;
@@ -41,6 +44,9 @@ export class AuthService {
     private jwtService: JwtService,
     private configService: ConfigService,
     private mailService: MailService,
+    private cacheService: CacheService,
+    private queueService: QueueService,
+    private eventsService: EventsService,
   ) {}
 
   async register(dto: RegisterDto): Promise<AuthTokens> {
@@ -73,6 +79,24 @@ export class AuthService {
       tier: 1,
     });
     await this.walletRepo.save(wallet);
+
+    // Emit user.registered event (async — does not block response)
+    this.eventsService.emitUserRegistered({
+      userId: savedUser.id,
+      name: savedUser.name,
+      email: savedUser.email,
+      phone: savedUser.phone,
+      timestamp: new Date().toISOString(),
+    });
+
+    // Send welcome email asynchronously via mail queue
+    if (savedUser.email) {
+      await this.queueService.enqueueMail({
+        type: 'welcome',
+        to: savedUser.email,
+        name: savedUser.name,
+      });
+    }
 
     return this.generateTokens(savedUser);
   }
@@ -197,23 +221,45 @@ export class AuthService {
     const expiryMinutes = this.configService.get<number>('otp.expiryMinutes') || 10;
     const expiresAt = new Date(Date.now() + expiryMinutes * 60 * 1000);
 
+    // Persist to DB (source of truth)
     await this.userRepo.update(user.id, { otpCode: otp, otpExpiresAt: expiresAt });
 
-    // Send OTP via email if available, SMS would be integrated here
+    // Cache OTP in Redis for fast lookup (TTL matches expiry)
+    await this.cacheService.set(
+      CACHE_KEYS.otp(dto.phone),
+      { otp, expiresAt: expiresAt.toISOString() },
+      CACHE_TTL.OTP,
+    );
+
+    // Send OTP via email asynchronously (non-blocking)
     if (user.email) {
-      await this.mailService.sendOtp(user.email, user.name, otp);
+      await this.queueService.enqueueMail({
+        type: 'otp',
+        to: user.email,
+        name: user.name,
+        data: otp,
+      });
     }
-    this.logger.log(`OTP generated for user ${user.phone}: ${otp}`);
+    this.logger.log(`OTP generated for user ${user.phone}`);
   }
 
   async resetPin(dto: ResetPinDto): Promise<void> {
     const user = await this.userRepo.findOne({ where: { phone: dto.phone } });
     if (!user) throw new NotFoundException('User not found');
-    if (!user.otpCode || user.otpCode !== dto.otp) {
-      throw new BadRequestException('Invalid OTP');
-    }
-    if (user.otpExpiresAt < new Date()) {
-      throw new BadRequestException('OTP has expired');
+
+    // Fast path: check Redis cache first
+    const cachedOtp = await this.cacheService.get<{ otp: string; expiresAt: string }>(
+      CACHE_KEYS.otp(dto.phone),
+    );
+
+    if (cachedOtp) {
+      // Validate from Redis
+      if (cachedOtp.otp !== dto.otp) throw new BadRequestException('Invalid OTP');
+      if (new Date(cachedOtp.expiresAt) < new Date()) throw new BadRequestException('OTP has expired');
+    } else {
+      // Fallback to DB validation
+      if (!user.otpCode || user.otpCode !== dto.otp) throw new BadRequestException('Invalid OTP');
+      if (user.otpExpiresAt < new Date()) throw new BadRequestException('OTP has expired');
     }
 
     const passwordHash = await bcrypt.hash(
@@ -225,6 +271,9 @@ export class AuthService {
       otpCode: undefined,
       otpExpiresAt: undefined,
     });
+
+    // Clear OTP from Redis
+    await this.cacheService.del(CACHE_KEYS.otp(dto.phone));
     // Invalidate all sessions
     await this.sessionRepo.update({ userId: user.id }, { isActive: false });
   }
