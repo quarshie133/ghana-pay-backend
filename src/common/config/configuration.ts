@@ -10,7 +10,12 @@ export default () => ({
     name: process.env.DB_NAME || 'ghana_pay',
     sync: process.env.DB_SYNC === 'true',
     logging: process.env.DB_LOGGING === 'true',
-    ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : false,
+    ssl: (() => {
+      const host = process.env.DB_HOST || 'localhost';
+      const isNeon = host.includes('neon.tech');
+      const sslEnabled = process.env.DB_SSL === 'false' ? false : (isNeon || process.env.DB_SSL === 'true');
+      return sslEnabled ? { rejectUnauthorized: false } : false;
+    })(),
   },
   jwt: {
     accessSecret: process.env.JWT_ACCESS_SECRET,
